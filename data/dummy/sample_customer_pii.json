@@ -1,0 +1,21 @@
+{
+  "ghi_chu": "Du lieu gia dung de kiem thu DLP-lite",
+  "khach_hang": [
+    {
+      "ma_kh": "KH001",
+      "ho_ten": "Nguyen Van Mau",
+      "cccd": "079204000123",
+      "so_dien_thoai": "0909123456",
+      "email": "khachhang01@example.com",
+      "so_the": "4111-1111-1111-1111"
+    },
+    {
+      "ma_kh": "KH002",
+      "ho_ten": "Tran Thi Thu",
+      "cccd": "001301000456",
+      "so_dien_thoai": "+84 912 345 678",
+      "email": "khachhang02@example.org",
+      "so_the": "5500 0000 0000 0004"
+    }
+  ]
+}

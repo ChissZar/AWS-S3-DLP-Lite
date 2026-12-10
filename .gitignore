@@ -1,0 +1,36 @@
+# AWS credentials & secrets (NEVER commit)
+.aws/
+*.pem
+*.ppk
+*.key
+.env
+.env.*
+credentials
+*secret*
+*credentials*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# OS & Editor temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
+~$*.docx
+~$*.xlsx
+.vscode/
+.idea/
+
+# Build & Lambda packaging artifacts
+dist/
+build/
+*.zip
+.aws-sam/

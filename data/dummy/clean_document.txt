@@ -1,0 +1,6 @@
+Ghi chu kiem thu tuan 1 - AWS-S3-DLP-Lite
+
+Noi dung van ban binh thuong, khong chua thong tin ca nhan.
+Region su dung: us-east-1
+So luong file du kien kiem thu: 4 file mau.
+Trang thai: file sach (ky vong Sensitivity = NONE).
