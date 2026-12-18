@@ -46,6 +46,11 @@ Chi tiết thiết kế luồng xử lý, danh sách dịch vụ và quy ước 
 AWS-S3-DLP-Lite/
 ├── README.md
 ├── .gitignore
+├── .gitattributes
+├── lambda/
+│   └── dlp_scanner/               # Mã nguồn hàm AWS Lambda dlp-lite-scanner (Python 3.12)
+├── tests/
+│   └── test_dlp_scanner.py        # Unit test cục bộ cho logic Regex + Luhn và masking
 ├── docs/
 │   ├── architecture/
 │   │   ├── architecture.drawio
@@ -54,19 +59,24 @@ AWS-S3-DLP-Lite/
 │   ├── guidelines/
 │   │   └── tagging-standards.md
 │   ├── worklogs/
-│   │   └── week-01.md
+│   │   ├── week-01.md
+│   │   └── week-02.md
 │   └── reports/
 │       ├── week1.md
-│       └── BaoCaoTuan1.docx
+│       ├── BaoCaoTuan1.docx
+│       ├── week2.md
+│       └── BaoCaoTuan2.docx
 ├── scripts/
-│   └── week1/                     # Script AWS CLI chạy trên CloudShell (dựng, kiểm tra, xóa tài nguyên)
+│   ├── week1/                     # Script AWS CLI dựng, kiểm tra và xóa nền tảng Tuần 1
+│   └── week2/                     # Script AWS CLI triển khai, kiểm thử và xóa Lambda/EventBridge Tuần 2
 ├── data/
 │   └── dummy/                     # Bộ file dữ liệu giả dùng để kiểm thử
 └── evidence/
-    └── week1/                     # Ảnh chụp màn hình minh chứng từ AWS Learner Lab
+    ├── week1/                     # Ảnh chụp màn hình minh chứng Tuần 1
+    └── week2/                     # Ảnh chụp màn hình minh chứng Tuần 2
 ```
 
-## 4. Triển khai và dọn dẹp (Tuần 1)
+## 4. Triển khai, kiểm thử và dọn dẹp
 
 Các lệnh thực hiện trực tiếp trên **AWS CloudShell** (Region `us-east-1`):
 
@@ -74,14 +84,20 @@ Các lệnh thực hiện trực tiếp trên **AWS CloudShell** (Region `us-eas
 git clone https://github.com/ChissZar/AWS-S3-DLP-Lite.git
 cd AWS-S3-DLP-Lite
 
-# Tạo tài nguyên nền tảng Tuần 1 (S3, DynamoDB, SNS và gắn tag)
-bash scripts/week1/01-setup-foundation.sh
+# --- Tuần 1: Dựng và kiểm tra nền tảng (S3, DynamoDB, SNS, Tags) ---
+bash scripts/week1/01-setup-foundation.sh us-east-1
+bash scripts/week1/02-verify-foundation.sh us-east-1
 
-# Kiểm tra lại tài nguyên và cấu hình đã tạo
-bash scripts/week1/02-verify-foundation.sh
+# --- Tuần 2: Triển khai Lambda + EventBridge và chạy kiểm thử 4 tệp dummy + Public Bucket ---
+bash scripts/week2/01-deploy-week2.sh us-east-1
+bash scripts/week2/02-test-week2.sh us-east-1
 
-# Xóa tài nguyên sau khi kiểm thử hoặc kết thúc đợt
-bash scripts/week1/99-cleanup-week1.sh
+# Chạy unit test cục bộ trên Python (không cần boto3)
+python -m unittest discover -s tests -v
+
+# --- Dọn dẹp tài nguyên khi kết thúc đợt ---
+bash scripts/week2/99-cleanup-week2.sh us-east-1
+bash scripts/week1/99-cleanup-week1.sh us-east-1
 ```
 
 ## 5. Kế hoạch thực hiện 4 tuần
