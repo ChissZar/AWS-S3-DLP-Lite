@@ -188,16 +188,17 @@ def extract_s3_event(event):
     """Boc tach ten bucket va object key tu su kien EventBridge (hoac S3 truc tiep)."""
     if "detail" in event and "bucket" in event["detail"]:
         bucket = event["detail"]["bucket"]["name"]
+        # EventBridge truyen nguyen goc ten file (khong URL-encode dau '+' hay khoang trang)
         key = event["detail"]["object"]["key"]
         size = event["detail"]["object"].get("size")
-        return bucket, urllib.parse.unquote_plus(key), size
+        return bucket, key, size
 
     if "Records" in event and event["Records"]:
         s3_info = event["Records"][0]["s3"]
         bucket = s3_info["bucket"]["name"]
-        key = s3_info["object"]["key"]
+        key = urllib.parse.unquote_plus(s3_info["object"]["key"])
         size = s3_info["object"].get("size")
-        return bucket, urllib.parse.unquote_plus(key), size
+        return bucket, key, size
 
     raise ValueError("Khong nhan dien duoc dinh dang su kien S3 trong event.")
 

@@ -1,0 +1,332 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  AWS-S3-DLP-Lite - Serverless Sensitive-Data Scanning on S3 (Built In-House).
+  Student: Nguyen Phuoc Minh Triet (24110357) | AWS Academy Learner Lab (us-east-1, LabRole).
+
+Parameters:
+  ProjectTag:
+    Type: String
+    Default: AWS-S3-DLP-Lite
+    Description: Gia tri tag Project cho toan bo tai nguyen.
+
+  OwnerTag:
+    Type: String
+    Default: "24110357"
+    Description: MSSV sinh vien phu trach (tag Owner).
+
+  EnvironmentTag:
+    Type: String
+    Default: Dev
+    AllowedValues:
+      - Dev
+      - Test
+    Description: Moi truong trien khai (tag Environment).
+
+  NameSuffix:
+    Type: String
+    Default: ""
+    Description: Hau to tuy chon (vd -iac) de trien khai stack kiem thu song song khong trung ten.
+
+  AlertEmail:
+    Type: String
+    Default: 24110357@student.hcmute.edu.vn
+    Description: Dia chi email nhan canh bao tu Amazon SNS.
+
+  LambdaCodeBucket:
+    Type: String
+    Description: Ten S3 Bucket dang chua goi zip ma nguon Lambda.
+
+  LambdaCodeKey:
+    Type: String
+    Default: artifacts/dlp-lite-scanner.zip
+    Description: Duong dan file zip ma nguon Lambda trong LambdaCodeBucket.
+
+Resources:
+  # Amazon S3 Bucket (Block Public Access 4/4, AES256, Versioning, EventBridge)
+  DLPScanBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "s3-dlp-lite-${OwnerTag}${NameSuffix}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectTag
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  # Amazon DynamoDB Table (On-Demand, Partition Key: scanId)
+  DLPScanReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "DLPScanReports${NameSuffix}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: scanId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: scanId
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectTag
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  # Amazon SNS Topic & Email Subscription
+  DLPAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "dlp-lite-alerts${NameSuffix}"
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectTag
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  DLPAlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref DLPAlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # CloudWatch Log Group (retention 7 ngay de toi uu chi phi)
+  DLPScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/dlp-lite-scanner${NameSuffix}"
+      RetentionInDays: 7
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectTag
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  # AWS Lambda Function (dung LabRole co san, khong tao IAM Role moi)
+  DLPScannerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: DLPScannerLogGroup
+    Properties:
+      FunctionName: !Sub "dlp-lite-scanner${NameSuffix}"
+      Runtime: python3.12
+      Handler: lambda_function.lambda_handler
+      Role: !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole"
+      Timeout: 30
+      MemorySize: 256
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref LambdaCodeKey
+      Environment:
+        Variables:
+          DDB_TABLE: !Ref DLPScanReportsTable
+          SNS_TOPIC_ARN: !Ref DLPAlertsTopic
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectTag
+        - Key: Owner
+          Value: !Ref OwnerTag
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  # Amazon EventBridge Rule (chi loc Object Created de tranh vong lap tag)
+  DLPS3UploadRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "dlp-lite-s3-upload-rule${NameSuffix}"
+      Description: !Sub "Trigger dlp-lite-scanner${NameSuffix} on S3 Object Created"
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - Object Created
+        detail:
+          bucket:
+            name:
+              - !Ref DLPScanBucket
+      Targets:
+        - Id: dlp-scanner-target
+          Arn: !GetAtt DLPScannerFunction.Arn
+
+  DLPAllowEventBridgePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DLPScannerFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DLPS3UploadRule.Arn
+
+  # CloudWatch Metric Filters (Namespace: DLP-Lite/Scanner)
+  FilesScannedMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref DLPScannerLogGroup
+      FilterPattern: "\"[DONE]\""
+      MetricTransformations:
+        - MetricNamespace: !Sub "DLP-Lite/Scanner${NameSuffix}"
+          MetricName: DLP-FilesScanned
+          MetricValue: "1"
+
+  AlertsSentMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref DLPScannerLogGroup
+      FilterPattern: "\"[ALERT]\""
+      MetricTransformations:
+        - MetricNamespace: !Sub "DLP-Lite/Scanner${NameSuffix}"
+          MetricName: DLP-AlertsSent
+          MetricValue: "1"
+
+  FilesSkippedMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref DLPScannerLogGroup
+      FilterPattern: "\"[SKIP]\""
+      MetricTransformations:
+        - MetricNamespace: !Sub "DLP-Lite/Scanner${NameSuffix}"
+          MetricName: DLP-FilesSkipped
+          MetricValue: "1"
+
+  # CloudWatch Alarms -> SNS
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "dlp-lite-lambda-errors-alarm${NameSuffix}"
+      AlarmDescription: Canh bao khi ham Lambda dlp-lite-scanner phat sinh loi.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DLPScannerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DLPAlertsTopic
+
+  HighPiiAlertAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "dlp-lite-high-pii-alert-alarm${NameSuffix}"
+      AlarmDescription: Canh bao khi he thong phat hien tep nhay cam / public bucket chua PII.
+      Namespace: !Sub "DLP-Lite/Scanner${NameSuffix}"
+      MetricName: DLP-AlertsSent
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DLPAlertsTopic
+
+  LambdaDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "dlp-lite-lambda-duration-alarm${NameSuffix}"
+      AlarmDescription: Canh bao khi thoi gian chay Lambda vuot qua 10 giay.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DLPScannerFunction
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DLPAlertsTopic
+
+  # CloudWatch Dashboard
+  DLPOperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "DLP-Lite-Dashboard${NameSuffix}"
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Invocations, Errors & Throttles",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "dlp-lite-scanner${NameSuffix}"],
+                  [".", "Errors", ".", "."],
+                  [".", "Throttles", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Duration (ms)",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "dlp-lite-scanner${NameSuffix}", {"stat": "Average"}],
+                  ["...", {"stat": "Maximum"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 24, "height": 6,
+              "properties": {
+                "title": "DLP Scanner Custom Metrics (Scanned / Alerts / Skipped)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  ["DLP-Lite/Scanner${NameSuffix}", "DLP-FilesScanned"],
+                  [".", "DLP-AlertsSent"],
+                  [".", "DLP-FilesSkipped"]
+                ]
+              }
+            }
+          ]
+        }
+
+Outputs:
+  BucketName:
+    Value: !Ref DLPScanBucket
+  DynamoDBTableName:
+    Value: !Ref DLPScanReportsTable
+  SNSTopicArn:
+    Value: !Ref DLPAlertsTopic
+  LambdaFunctionArn:
+    Value: !GetAtt DLPScannerFunction.Arn
+  EventBridgeRuleArn:
+    Value: !GetAtt DLPS3UploadRule.Arn
+  DashboardName:
+    Value: !Ref DLPOperationsDashboard

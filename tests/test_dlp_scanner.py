@@ -159,6 +159,99 @@ class TestDLPScanner(unittest.TestCase):
         s3.get_object.assert_not_called()
         sns.publish.assert_not_called()
 
+    def test_handler_pdf_extension_skipped(self):
+        s3 = MagicMock()
+        ddb = MagicMock()
+        sns = MagicMock()
+
+        res = dlp.lambda_handler(
+            make_eventbridge_event("s3-dlp-lite-24110357", "edge-cases/sample_doc.pdf", 2048),
+            None,
+            s3_client=s3,
+            ddb_resource=ddb,
+            sns_client=sns,
+        )
+        self.assertEqual(res["status"], "SKIPPED")
+        s3.get_object.assert_not_called()
+        s3.put_object_tagging.assert_called_once()
+        sns.publish.assert_not_called()
+
+    def test_handler_empty_text_file(self):
+        s3 = make_mock_s3("", is_public_policy=False, bpa_all_true=True)
+        ddb = MagicMock()
+        sns = MagicMock()
+        dlp.SNS_TOPIC_ARN = "arn:aws:sns:us-east-1:343409622108:dlp-lite-alerts"
+
+        report = dlp.lambda_handler(
+            make_eventbridge_event("s3-dlp-lite-24110357", "edge-cases/empty_file.txt", 0),
+            None,
+            s3_client=s3,
+            ddb_resource=ddb,
+            sns_client=sns,
+        )
+        self.assertEqual(report["sensitivity"], "NONE")
+        self.assertEqual(report["findingCount"], 0)
+        self.assertFalse(report["alertSent"])
+        ddb.Table.return_value.put_item.assert_called_once()
+        sns.publish.assert_not_called()
+
+    def test_handler_email_only_low_sensitivity(self):
+        text = "Lien he ho tro: support.demo@example.com"
+        s3 = make_mock_s3(text, is_public_policy=False, bpa_all_true=True)
+        ddb = MagicMock()
+        sns = MagicMock()
+        dlp.SNS_TOPIC_ARN = "arn:aws:sns:us-east-1:343409622108:dlp-lite-alerts"
+
+        report = dlp.lambda_handler(
+            make_eventbridge_event("s3-dlp-lite-24110357", "edge-cases/email_only.txt", len(text)),
+            None,
+            s3_client=s3,
+            ddb_resource=ddb,
+            sns_client=sns,
+        )
+        self.assertEqual(report["sensitivity"], "LOW")
+        self.assertEqual(report["findingTypes"], ["EMAIL"])
+        self.assertEqual(report["findingCount"], 1)
+        self.assertFalse(report["alertSent"])
+        sns.publish.assert_not_called()
+
+    def test_handler_special_chars_in_filename_eventbridge(self):
+        special_key = "edge-cases/bao cao+2026 (test) #1.txt"
+        text = "SDT lien he: 0912345678, email: demo@example.com"
+        s3 = make_mock_s3(text, is_public_policy=False, bpa_all_true=True)
+        ddb = MagicMock()
+        sns = MagicMock()
+        dlp.SNS_TOPIC_ARN = "arn:aws:sns:us-east-1:343409622108:dlp-lite-alerts"
+
+        report = dlp.lambda_handler(
+            make_eventbridge_event("s3-dlp-lite-24110357", special_key, len(text)),
+            None,
+            s3_client=s3,
+            ddb_resource=ddb,
+            sns_client=sns,
+        )
+        # Xac nhan key giu nguyen dau '+' va khoang trang khi goi S3
+        s3.get_object.assert_called_once_with(Bucket="s3-dlp-lite-24110357", Key=special_key)
+        self.assertEqual(report["objectKey"], special_key)
+        self.assertEqual(report["sensitivity"], "MEDIUM")
+        self.assertEqual(report["findingCount"], 2)
+
+    def test_handler_oversized_file_skipped(self):
+        s3 = MagicMock()
+        ddb = MagicMock()
+        sns = MagicMock()
+
+        res = dlp.lambda_handler(
+            make_eventbridge_event("s3-dlp-lite-24110357", "edge-cases/huge.log", 10 * 1024 * 1024),
+            None,
+            s3_client=s3,
+            ddb_resource=ddb,
+            sns_client=sns,
+        )
+        self.assertEqual(res["status"], "SKIPPED")
+        s3.get_object.assert_not_called()
+        sns.publish.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
